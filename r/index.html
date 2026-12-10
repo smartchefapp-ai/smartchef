@@ -85,6 +85,7 @@
       margin: 0 0 10px;
       font-size: 1.45rem;
       letter-spacing: -0.02em;
+      line-height: 1.3;
     }
 
     p {
@@ -189,6 +190,57 @@
       margin-right: 8px;
     }
 
+    /* Vista previa de la receta (solo enlaces cortos ?id=) */
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin: 0 0 20px;
+    }
+
+    .tag {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .recipe-block {
+      text-align: left;
+      margin-top: 18px;
+    }
+
+    .recipe-block h2 {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--muted);
+      margin: 0 0 9px;
+    }
+
+    .recipe-block ul,
+    .recipe-block ol {
+      margin: 0;
+      padding-left: 19px;
+      color: var(--text);
+      font-size: 0.89rem;
+    }
+
+    .recipe-block li { margin-bottom: 6px; }
+
+    .scroll {
+      max-height: 264px;
+      overflow-y: auto;
+      padding-right: 4px;
+      -webkit-overflow-scrolling: touch;
+    }
+
     @keyframes spin { to { transform: rotate(360deg); } }
 
     @media (prefers-reduced-motion: reduce) {
@@ -205,9 +257,26 @@
     </a>
 
     <div id="content">
-      <div class="icon" aria-hidden="true">📖</div>
-      <h1>Abriendo tu receta…</h1>
+      <div class="icon" aria-hidden="true" id="recipe-icon">📖</div>
+      <h1 id="recipe-title">Abriendo tu receta…</h1>
       <p id="message">Te estamos llevando a la app SmartChef.</p>
+
+      <div id="recipe-meta" class="tags hidden"></div>
+
+      <div id="recipe-body" class="hidden">
+        <div id="ingredients-block" class="recipe-block hidden">
+          <h2>Ingredientes</h2>
+          <div class="scroll">
+            <ul id="ingredients-list"></ul>
+          </div>
+        </div>
+        <div id="steps-block" class="recipe-block hidden">
+          <h2>Preparación</h2>
+          <div class="scroll">
+            <ol id="steps-list"></ol>
+          </div>
+        </div>
+      </div>
 
       <a id="open-app" class="btn btn-primary" href="#">Abrir en SmartChef</a>
       <a class="btn btn-ghost" href="https://play.google.com/store/apps/details?id=com.cooksmart.cooksmart_flutter" rel="noopener">
@@ -249,12 +318,44 @@
       var APP_SCHEME = 'io.supabase.smartchef';
       var PLAY_STORE =
         'https://play.google.com/store/apps/details?id=com.cooksmart.cooksmart_flutter';
+
+      // Credenciales públicas del proyecto Supabase (aptas para la web).
+      var SUPABASE_URL = 'https://hirepovdlamszfydzlwx.supabase.co';
+      var SUPABASE_KEY = 'sb_publishable_qZ3q_DNz9KaFhvqLtbCJSw_KBPSufsT';
+
       var PAYLOAD_PATTERN = /^[A-Za-z0-9_-]+$/;
+      var SHORT_ID_PATTERN = /^[A-Za-z0-9]{8}$/;
 
       var content = document.getElementById('content');
       var errorBox = document.getElementById('error');
       var openApp = document.getElementById('open-app');
       var status = document.getElementById('status');
+      var titleEl = document.getElementById('recipe-title');
+      var messageEl = document.getElementById('message');
+      var metaEl = document.getElementById('recipe-meta');
+      var bodyEl = document.getElementById('recipe-body');
+      var ingredientsBlock = document.getElementById('ingredients-block');
+      var ingredientsList = document.getElementById('ingredients-list');
+      var stepsBlock = document.getElementById('steps-block');
+      var stepsList = document.getElementById('steps-list');
+      var iconEl = document.getElementById('recipe-icon');
+
+      var attempted = false;
+
+      function showError(message) {
+        content.classList.add('hidden');
+        errorBox.classList.remove('hidden');
+        if (message) {
+          errorBox.innerHTML = '';
+          var strong = document.createElement('strong');
+          strong.textContent = 'No pudimos abrir esta receta.';
+          var br = document.createElement('br');
+          var text = document.createTextNode(' ' + message);
+          errorBox.appendChild(strong);
+          errorBox.appendChild(br);
+          errorBox.appendChild(text);
+        }
+      }
 
       function readPayload() {
         try {
@@ -268,28 +369,40 @@
         }
       }
 
-      function showError() {
-        content.classList.add('hidden');
-        errorBox.classList.remove('hidden');
+      function readShortId() {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var value = (params.get('id') || '').trim();
+          if (!value || !SHORT_ID_PATTERN.test(value)) return null;
+          return value;
+        } catch (_error) {
+          return null;
+        }
       }
 
-      var payload = readPayload();
-      if (!payload) {
-        showError();
-        return;
+      /** Codifica el JSON de la receta como Base64URL (UTF-8). */
+      function base64UrlEncode(text) {
+        var bytes = new TextEncoder().encode(text);
+        var binary = '';
+        for (var i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary)
+          .replace(/\+/g, '-')
+          .replace(/\//g, '_')
+          .replace(/=+$/, '');
       }
 
-      var deepLink =
-        APP_SCHEME + '://recipe?d=' + encodeURIComponent(payload);
-      openApp.setAttribute('href', deepLink);
+      function setDeepLink(deepLink) {
+        openApp.setAttribute('href', deepLink);
+      }
 
-      var attempted = false;
       function tryOpen() {
         if (attempted) return;
         attempted = true;
         status.innerHTML =
           '<span class="spinner" aria-hidden="true"></span>Buscando SmartChef en este dispositivo…';
-        window.location.href = deepLink;
+        window.location.href = openApp.getAttribute('href');
 
         // Si el sistema no abre la app (no está instalada), a los 2.5 s
         // ofrecemos la descarga en lugar de dejar la página en silencio.
@@ -301,12 +414,181 @@
 
       openApp.addEventListener('click', function (event) {
         event.preventDefault();
+        if (!openApp.getAttribute('href') || openApp.getAttribute('href') === '#') {
+          return;
+        }
         tryOpen();
       });
 
-      // Intento automático: algunos navegadores exigen un gesto del usuario,
-      // por eso el botón sigue disponible como respaldo.
-      window.setTimeout(tryOpen, 650);
+      /** Pinta el título, los datos y el detalle de la receta. */
+      function renderRecipe(recipe) {
+        if (!recipe || typeof recipe !== 'object') return;
+
+        try {
+          var title = typeof recipe.title === 'string' && recipe.title.trim()
+            ? recipe.title.trim()
+            : 'Receta compartida';
+          document.title = title + ' · SmartChef';
+          titleEl.textContent = title;
+
+          if (typeof recipe.description === 'string' && recipe.description.trim()) {
+            messageEl.textContent = recipe.description.trim();
+          } else {
+            messageEl.textContent = 'Receta compartida desde SmartChef.';
+          }
+
+          iconEl.textContent = '🍽️';
+
+          // Chips con tiempo, raciones, dificultad y calorías.
+          var tags = [];
+          if (Number(recipe.prepTimeMinutes) > 0) {
+            tags.push('⏱ ' + Number(recipe.prepTimeMinutes) + ' min');
+          }
+          if (Number(recipe.servings) > 0) {
+            tags.push('🍽 ' + Number(recipe.servings) + ' raciones');
+          }
+          if (typeof recipe.difficulty === 'string' && recipe.difficulty.trim()) {
+            tags.push('📊 ' + recipe.difficulty.trim());
+          }
+          if (Number(recipe.calories) > 0) {
+            tags.push('🔥 ' + Number(recipe.calories) + ' kcal');
+          }
+          metaEl.innerHTML = '';
+          for (var i = 0; i < tags.length; i++) {
+            var chip = document.createElement('span');
+            chip.className = 'tag';
+            chip.textContent = tags[i];
+            metaEl.appendChild(chip);
+          }
+          if (tags.length) metaEl.classList.remove('hidden');
+
+          // Ingredientes.
+          var ingredients = Array.isArray(recipe.ingredients)
+            ? recipe.ingredients
+            : [];
+          ingredientsList.innerHTML = '';
+          for (var j = 0; j < ingredients.length; j++) {
+            var item = ingredients[j] || {};
+            var amount = Number(item.amount);
+            var parts = [];
+            if (amount > 0) parts.push(amount);
+            if (item.unit && String(item.unit).trim()) parts.push(String(item.unit).trim());
+            if (item.name && String(item.name).trim()) parts.push(String(item.name).trim());
+            var label = parts.join(' ').trim();
+            if (!label) continue;
+            var li = document.createElement('li');
+            li.textContent = label;
+            ingredientsList.appendChild(li);
+          }
+          if (ingredientsList.children.length) {
+            ingredientsBlock.classList.remove('hidden');
+          }
+
+          // Pasos.
+          var steps = Array.isArray(recipe.steps) ? recipe.steps : [];
+          stepsList.innerHTML = '';
+          for (var k = 0; k < steps.length; k++) {
+            var step = String(steps[k] || '').trim();
+            if (!step) continue;
+            var sli = document.createElement('li');
+            sli.textContent = step;
+            stepsList.appendChild(sli);
+          }
+          if (stepsList.children.length) stepsBlock.classList.remove('hidden');
+
+          if (
+            ingredientsList.children.length ||
+            stepsList.children.length
+          ) {
+            bodyEl.classList.remove('hidden');
+          }
+        } catch (_error) {
+          // La vista previa es un extra: si falla, la app sigue abriéndose.
+        }
+      }
+
+      /** Descarga la receta por `short_id` y abre la app con el payload. */
+      function openShortLink(shortId) {
+        titleEl.textContent = 'Cargando receta…';
+        messageEl.textContent = 'Buscando la receta compartida en SmartChef.';
+        status.innerHTML =
+          '<span class="spinner" aria-hidden="true"></span>Leyendo la receta compartida…';
+
+        var endpoint =
+          SUPABASE_URL +
+          '/rest/v1/shared_recipes?short_id=eq.' +
+          encodeURIComponent(shortId) +
+          '&select=recipe&limit=1';
+
+        fetch(endpoint, {
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: 'Bearer ' + SUPABASE_KEY,
+            Accept: 'application/json',
+          },
+        })
+          .then(function (response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+          })
+          .then(function (rows) {
+            if (!Array.isArray(rows) || !rows.length || !rows[0].recipe) {
+              showError('La receta ya no está disponible o el enlace expiró.');
+              return;
+            }
+
+            var recipe = rows[0].recipe;
+            var payload;
+            try {
+              payload = base64UrlEncode(JSON.stringify(recipe));
+            } catch (_error) {
+              showError('El enlace está dañado. Pide que te lo compartan de nuevo.');
+              return;
+            }
+
+            var deepLink =
+              APP_SCHEME + '://recipe?d=' + encodeURIComponent(payload);
+            setDeepLink(deepLink);
+            renderRecipe(recipe);
+
+            status.innerHTML =
+              '<span class="spinner" aria-hidden="true"></span>Abriendo SmartChef…';
+
+            // Intento automático tras un instante para que la vista previa
+            // alcance a pintarse antes de salir hacia la app.
+            window.setTimeout(tryOpen, 500);
+          })
+          .catch(function () {
+            showError(
+              'No pudimos consultar la receta. Revisa tu conexión e inténtalo de nuevo.'
+            );
+          });
+      }
+
+      /** Enlaces antiguos con la receta incrustada (`?d=`). */
+      function openEmbeddedRecipe(payload) {
+        var deepLink =
+          APP_SCHEME + '://recipe?d=' + encodeURIComponent(payload);
+        setDeepLink(deepLink);
+
+        // Intento automático: algunos navegadores exigen un gesto del usuario,
+        // por eso el botón sigue disponible como respaldo.
+        window.setTimeout(tryOpen, 650);
+      }
+
+      var shortId = readShortId();
+      if (shortId) {
+        openShortLink(shortId);
+        return;
+      }
+
+      var payload = readPayload();
+      if (!payload) {
+        showError();
+        return;
+      }
+
+      openEmbeddedRecipe(payload);
     })();
   </script>
 </body>
